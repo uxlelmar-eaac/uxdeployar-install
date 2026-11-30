@@ -8,7 +8,7 @@
 & {
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
-$UrlPaquete = 'https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.136/pc/uxdeployar-pc.tar.gz'
+$UrlPaquete = 'https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.140/pc/uxdeployar-pc.tar.gz'
 $ShaPaquete = '01e00508eacfad1cf72377145e1d031950034a2d06945ecddc825e69be9570b5'
 
 function Salir([string]$Texto) {
