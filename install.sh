@@ -34,10 +34,132 @@ ux__curl() { # curl args... (token por --config en stdin)
   fi
 }
 
-# Imprime el código HTTP; el cuerpo queda en <salida>.
-ux_gh() { # url salida [accept]
-  ux__curl -o "$2" -w '%{http_code}' -H "Accept: ${3:-application/vnd.github+json}" \
+# Imprime el código HTTP; el cuerpo queda en <salida> (opcional: cabeceras en $4).
+ux_gh() { # url salida [accept] [cabeceras]
+  local -a extra=()
+  [ -z "${4:-}" ] || extra=(-D "$4")
+  ux__curl -o "$2" "${extra[@]}" -w '%{http_code}' -H "Accept: ${3:-application/vnd.github+json}" \
     -H 'X-GitHub-Api-Version: 2022-11-28' "$1" || printf '000'
+}
+
+# Valida UX_GH_TOKEN contra /user: rechaza fine-grained y exige read:packages (o write:packages).
+# Imprime el login de GitHub en stdout.
+ux_gh_validar_token() {
+  local f hdr code scopes
+  if [[ "${UX_GH_TOKEN:-}" == github_pat_* ]]; then
+    echo 'GHCR no acepta tokens fine-grained (github_pat_…): crea un token classic (ghp_…) con repo y read:packages, sin caducidad' >&2
+    return 1
+  fi
+  f="$(mktemp)"
+  hdr="$(mktemp)"
+  code="$(ux_gh "$UX_GH_API/user" "$f" '' "$hdr")"
+  if [ "$code" != 200 ]; then
+    rm -f "$f" "$hdr"
+    if [ "$code" = 401 ]; then
+      ux__github_acceso 401 'validar el token en GitHub'
+    else
+      echo "el token de GitHub no responde a /user (HTTP $code)" >&2
+    fi
+    return 1
+  fi
+  scopes="$(awk -F: 'tolower($1) == "x-oauth-scopes" {sub(/^[^:]*:[[:space:]]*/, ""); gsub(/\r/, ""); print; exit}' "$hdr" 2>/dev/null)"
+  if [ -n "$scopes" ] && ! printf ',%s,\n' "$scopes" | tr -d ' ' | grep -Eq ',(read|write):packages,'; then
+    rm -f "$f" "$hdr"
+    echo 'al token de GitHub le falta el permiso read:packages (necesario para descargar imágenes privadas de GHCR): crea un token classic (ghp_…) con repo y read:packages, sin caducidad' >&2
+    return 1
+  fi
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["login"])' "$f"
+  local rc=$?
+  rm -f "$f" "$hdr"
+  return "$rc"
+}
+
+# Comprueba que un manifiesto existe y es legible en GHCR (con token o de forma anónima si es público).
+# Con UX_GHCR_ESTRICTA=1 falla también ante errores de red/5xx (pre-vuelo transaccional antes de tocar el host).
+ux_ghcr_comprobar_manifiesto() { # login repo digest
+  local login="$1" repo="$2" digest="$3" path tok_json tok code
+  [[ "$repo" == ghcr.io/* ]] || return 0
+  path="${repo#ghcr.io/}"
+  tok_json="$(mktemp)"
+  if [ -n "${UX_GH_TOKEN:-}" ]; then
+    code="$(printf 'user = "%s:%s"\n' "$login" "$UX_GH_TOKEN" | \
+      curl -sS --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 20 \
+        --config - -o "$tok_json" -w '%{http_code}' \
+        "${UX_GHCR_URL:-https://ghcr.io}/token?service=ghcr.io&scope=repository:${path}:pull" || printf '000')"
+  else
+    code="$(curl -sS --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 20 \
+      -o "$tok_json" -w '%{http_code}' \
+      "${UX_GHCR_URL:-https://ghcr.io}/token?service=ghcr.io&scope=repository:${path}:pull" </dev/null || printf '000')"
+  fi
+  if [ "$code" = 401 ] || [ "$code" = 403 ]; then
+    rm -f "$tok_json"
+    if [ -n "${UX_GH_TOKEN:-}" ]; then
+      echo "GHCR rechazó las credenciales de $login para $repo (HTTP $code): usa un token classic (ghp_…) con repo y read:packages, sin caducidad" >&2
+    else
+      echo "GHCR requiere un token con read:packages para $repo (HTTP $code): configura un token classic con sudo uxdeployar token" >&2
+    fi
+    return 1
+  fi
+  if [ "$code" != 200 ]; then
+    rm -f "$tok_json"
+    if [ "${UX_GHCR_ESTRICTA:-0}" = 1 ]; then
+      echo "no pude pedir token a GHCR para $repo (HTTP $code)" >&2
+      return 1
+    fi
+    return 0
+  fi
+  tok="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("token",""))' "$tok_json" 2>/dev/null)"
+  rm -f "$tok_json"
+  if [ -z "$tok" ]; then
+    [ "${UX_GHCR_ESTRICTA:-0}" = 1 ] || return 0
+    echo "GHCR devolvió un token vacío para $repo" >&2
+    return 1
+  fi
+  code="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" | \
+    curl -sS -I --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 20 \
+      --config - -o /dev/null -w '%{http_code}' \
+      -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+      "${UX_GHCR_URL:-https://ghcr.io}/v2/${path}/manifests/${digest}" || printf '000')"
+  case "$code" in
+    200) return 0 ;;
+    401 | 403 | 404)
+      if [ -n "${UX_GH_TOKEN:-}" ]; then
+        echo "GHCR rechazó leer ${repo}@${digest} con el token de ${login} (HTTP ${code}): el manifiesto no existe en GHCR (manifest unknown) o falta permiso read:packages en el token classic" >&2
+      else
+        echo "GHCR rechazó leer ${repo}@${digest} (HTTP ${code}): el manifiesto no existe en GHCR (manifest unknown) o el paquete es privado (requiere read:packages)" >&2
+      fi
+      return 1
+      ;;
+    *)
+      if [ "${UX_GHCR_ESTRICTA:-0}" = 1 ]; then
+        echo "no pude verificar ${repo}@${digest} en GHCR (HTTP ${code})" >&2
+        return 1
+      fi
+      return 0
+      ;;
+  esac
+}
+
+# Verifica que los manifiestos de backend y frontend del release existen en GHCR antes de tocar el host.
+ux_release_comprobar_imagenes() { # manifest.json
+  local manifest="$1" rol repo digest login=""
+  [ -s "$manifest" ] || { echo "falta $manifest para comprobar las imágenes" >&2; return 1; }
+  if [ -n "${UX_GH_TOKEN:-}" ]; then
+    for rol in backend frontend; do
+      repo="$(ux_manifest "$manifest" "$rol.repo")" || return 1
+      [ -z "${UX_IMAGE_REGISTRY:-}" ] || repo="$UX_IMAGE_REGISTRY/${repo##*/}"
+      if [[ "$repo" == ghcr.io/* ]]; then
+        login="$(ux_gh_validar_token)" || return 1
+        break
+      fi
+    done
+  fi
+  for rol in backend frontend; do
+    repo="$(ux_manifest "$manifest" "$rol.repo")" || return 1
+    [ -z "${UX_IMAGE_REGISTRY:-}" ] || repo="$UX_IMAGE_REGISTRY/${repo##*/}"
+    digest="$(ux_manifest "$manifest" "$rol.digest")" || return 1
+    UX_GHCR_ESTRICTA=1 ux_ghcr_comprobar_manifiesto "$login" "$repo" "$digest" || return 1
+  done
 }
 
 ux_es_version() { [[ ${1:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; }
@@ -252,6 +374,7 @@ Uso: install.sh --panel-domain FQDN --api-domain FQDN --acme-email CORREO [opcio
   --admin-email CORREO     correo del administrador del panel (por defecto, el de ACME)
   --ssh-port N             puerto SSH final (1024-65535; por defecto 2222)
   --ssh-key ARCHIVO        llave pública del administrador (por defecto, las de root)
+  --origin-file ARCHIVO    JSON con metadatos no sensibles del dispositivo local origen
   --admin-user NOMBRE      usuario administrador del VPS (por defecto vpsadmin)
   --public-ip IP           IP pública si el VPS no la ve en su interfaz (NAT)
   --timezone ZONA          zona horaria IANA (por defecto la del sistema, o UTC)
@@ -294,6 +417,7 @@ opciones() {
       --admin-email) UX_ADMIN_EMAIL="$2" ;;
       --ssh-port) UX_SSH_PORT="$2" ;;
       --ssh-key) LLAVE_ADMIN="$(cat "$2")" || die "no puedo leer $2" ;;
+      --origin-file) ARCHIVO_ORIGEN="$2" ;;
       --admin-user) UX_ADMIN_USER="$2" ;;
       --public-ip) UX_PUBLIC_IP="$2" ;;
       --timezone) UX_TIMEZONE="$2" ;;
@@ -348,6 +472,10 @@ validar() {
   [ -z "$UX_ACME_CA" ] || [[ $UX_ACME_CA =~ ^https://[A-Za-z0-9.:/_~%-]+$ ]] || die "--acme-ca: URL https sin espacios"
   [ -z "$RAIZ_ACME" ] || { [ -n "$UX_ACME_CA" ] && grep -q 'BEGIN CERTIFICATE' "$RAIZ_ACME" 2>/dev/null; } ||
     die "--acme-ca-root necesita --acme-ca y un certificado PEM legible"
+  [ -z "${ARCHIVO_ORIGEN:-}" ] || { [ -r "$ARCHIVO_ORIGEN" ] && [ "$(wc -c < "$ARCHIVO_ORIGEN")" -le 8192 ]; } ||
+    die "--origin-file no es legible o supera 8 KiB"
+  [ -z "$UX_GH_TOKEN" ] || [[ "$UX_GH_TOKEN" != github_pat_* ]] ||
+    die "GHCR no acepta tokens fine-grained (github_pat_…): crea un token classic (ghp_…) con repo y read:packages, sin caducidad"
 }
 
 dns_apunta() {
@@ -402,13 +530,17 @@ escribir_conf() {
     } > "$UX_ETC_APP/install.conf"
     printf '%s\n' "$LLAVE_ADMIN" > "$UX_ETC_APP/admin_authorized_keys"
     [ -z "$UX_GH_TOKEN" ] || printf '%s\n' "$UX_GH_TOKEN" > "$UX_ETC_APP/github-token"
+    if [ -n "${ARCHIVO_ORIGEN:-}" ]; then
+      python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert isinstance(d, dict); print(json.dumps(d))' \
+        "$ARCHIVO_ORIGEN" > "$UX_ETC_APP/origin.json" || die "--origin-file no es un JSON válido"
+    fi
   )
   [ -z "$RAIZ_ACME" ] || install -m 644 "$RAIZ_ACME" "$UX_ETC_APP/acme-ca-root.pem"
   printf '%s\n' "$VERSION" > "$UX_ETC_APP/target-version"
 }
 
 main() {
-  local SI=0 VERSION=latest LLAVE_ADMIN="" RAIZ_ACME=""
+  local SI=0 VERSION=latest LLAVE_ADMIN="" RAIZ_ACME="" ARCHIVO_ORIGEN=""
   UX_PANEL_DOMAIN="" UX_API_DOMAIN="" UX_ACME_EMAIL="" UX_ADMIN_EMAIL="" UX_SSH_PORT=""
   UX_ADMIN_USER="" UX_PUBLIC_IP="" UX_TIMEZONE="" UX_GH_TOKEN="${UX_GH_TOKEN:-}"
   UX_ACME_CA="" UX_RELEASE_URL="${UX_RELEASE_URL:-}"
@@ -451,6 +583,8 @@ EOF
   paquetes_previos
   install -d -m 755 "$UX_RELEASES"
   descargar
+  ux_release_comprobar_imagenes "$UX_RELEASES/$VERSION/manifest.json" ||
+    die "las imágenes de $VERSION no están disponibles en el registro; nada se puso en marcha"
   escribir_conf
   bash "$UX_RELEASES/$VERSION/bundle/installer/runtime/uxdeployar" _activar "$VERSION"
   [ -x /usr/local/bin/uxdeployar ] ||

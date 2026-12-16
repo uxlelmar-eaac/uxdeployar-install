@@ -7,8 +7,8 @@
 # release/scripts-pc.sh rellena la URL y el hash del paquete de cada versión.
 set -euo pipefail
 
-URL_PAQUETE='https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.152/pc/uxdeployar-pc.tar.gz'
-SHA_PAQUETE='270b39b2b9bf9b18c89d5a2d72be0b7c05abda6fa128a548d58736dfd6bd4652'
+URL_PAQUETE='https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.154/pc/uxdeployar-pc.tar.gz'
+SHA_PAQUETE='173342dffee8089417d6c36bef31471ba17266bb0d239490ceb8c78b040f36dc'
 
 error() { printf '✖  %s\n' "$*" >&2; exit 1; }
 info() { printf '   %s\n' "$*"; }
@@ -83,10 +83,12 @@ main() {
     descargar "$carpeta"
   fi
   lanzador "$carpeta"
+  local sub="instalar"
+  case "${1:-}" in vincular | desvincular) sub="$1"; shift ;; esac
   if [ ! -t 0 ] && terminal; then
-    exec python3 "$carpeta/ux-infra.py" instalar "$@" </dev/tty
+    exec python3 "$carpeta/ux-infra.py" "$sub" "$@" </dev/tty
   fi
-  exec python3 "$carpeta/ux-infra.py" instalar "$@"
+  exec python3 "$carpeta/ux-infra.py" "$sub" "$@"
 }
 
 main "$@"

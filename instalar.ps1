@@ -1,4 +1,4 @@
-# Instalador guiado de uxdeployar para Windows. Se ejecuta en TU PC, nunca en el VPS:
+﻿# Instalador guiado de uxdeployar para Windows. Se ejecuta en TU PC, nunca en el VPS:
 #   irm https://raw.githubusercontent.com/<dueño>/uxdeployar-install/main/instalar.ps1 | iex
 # Descarga el programa del PC, comprueba su SHA-256, lo deja en %LOCALAPPDATA%\uxdeployar-pc con el
 # lanzador uxdeployar-pc.cmd y abre `uxdeployar-pc instalar`.
@@ -8,8 +8,8 @@
 & {
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
-$UrlPaquete = 'https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.152/pc/uxdeployar-pc.tar.gz'
-$ShaPaquete = '270b39b2b9bf9b18c89d5a2d72be0b7c05abda6fa128a548d58736dfd6bd4652'
+$UrlPaquete = 'https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.154/pc/uxdeployar-pc.tar.gz'
+$ShaPaquete = '173342dffee8089417d6c36bef31471ba17266bb0d239490ceb8c78b040f36dc'
 
 function Salir([string]$Texto) {
   Write-Host "X  $Texto" -ForegroundColor Red
@@ -89,5 +89,9 @@ $pyTexto = (@($pyOrden) + $pyExtra) -join ' '
 Set-Content -Path $lanzador -Encoding ascii -Value "@echo off`r`n$pyTexto `"$programa`" %*"
 Write-Host "   lanzador: $lanzador"
 
-& $pyOrden @pyExtra $programa instalar @args
+if ($args.Count -gt 0 -and $args[0] -in @('vincular', 'desvincular')) {
+  & $pyOrden @pyExtra $programa @args
+} else {
+  & $pyOrden @pyExtra $programa instalar @args
+}
 } @args
