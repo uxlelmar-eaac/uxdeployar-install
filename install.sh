@@ -60,6 +60,20 @@ ux_version_anterior() { # a b
   [ "$((10#$x))" -lt "$((10#$y))" ]
 }
 
+# 401 con token: GitHub rechazó la credencial (caducada, revocada o mal copiada).
+# 403/404 con token: el token no alcanza ese release privado.
+ux__github_acceso() { # code accion
+  case "$1" in
+    401)
+      echo "GitHub rechazó el token (401) al $2: caducó, se revocó o está mal copiado. Cámbialo en el panel (Token de GitHub) o con sudo uxdeployar token" >&2
+      ;;
+    403 | 404)
+      echo "GitHub respondió $1 al $2: el token no puede leer $UX_RELEASE_REPO" >&2
+      ;;
+    *) echo "GitHub respondió $1 al $2" >&2 ;;
+  esac
+}
+
 # 0 = JSON del release en <salida>; 2 = pide token (401/403/404 sin token); 1 = otro fallo.
 ux_release_json() { # version|latest salida
   local url code
@@ -74,7 +88,7 @@ ux_release_json() { # version|latest salida
     200) return 0 ;;
     401 | 403 | 404)
       [ -z "${UX_GH_TOKEN:-}" ] && return 2
-      echo "GitHub respondió $code para $UX_RELEASE_REPO ($1): el token no puede leer ese release" >&2
+      ux__github_acceso "$code" "leer el release $1 de $UX_RELEASE_REPO"
       return 1
       ;;
     *) echo "GitHub respondió $code para $UX_RELEASE_REPO ($1)" >&2; return 1 ;;
@@ -102,7 +116,7 @@ ux_releases_listar() {
   esac
   if [ "$rc" -ne 0 ]; then
     rm -f "$tmp"
-    [ "$rc" -eq 2 ] || echo "GitHub respondió $code al listar los releases de $UX_RELEASE_REPO" >&2
+    [ "$rc" -eq 2 ] || ux__github_acceso "$code" "listar los releases de $UX_RELEASE_REPO"
     return "$rc"
   fi
   python3 - "$tmp" "${UX_RELEASE_ASSETS[@]}" <<'PY'
@@ -365,7 +379,10 @@ descargar() {
     rc=0
     VERSION="$(ux_release_descargar "$VERSION" "$tmp")" || rc=$?
   fi
-  [ "$rc" -eq 0 ] || die "no pude descargar un release verificado de ${UX_RELEASE_URL:-$UX_RELEASE_REPO}"
+  if [ "$rc" -ne 0 ]; then
+    rm -rf "$tmp"
+    die "no pude descargar un release verificado de ${UX_RELEASE_URL:-$UX_RELEASE_REPO}"
+  fi
   rm -rf "${UX_RELEASES:?}/$VERSION"
   mv "$tmp" "$UX_RELEASES/$VERSION"
   info "release $VERSION verificado (firma, sumas y manifest)"

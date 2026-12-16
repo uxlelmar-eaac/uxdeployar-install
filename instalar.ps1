@@ -8,8 +8,8 @@
 & {
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
-$UrlPaquete = 'https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.151/pc/uxdeployar-pc.tar.gz'
-$ShaPaquete = 'a627900130a05ee534cc7ab005b6ac18c69f81f0cc715a0c3b27cecfdbd52b26'
+$UrlPaquete = 'https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.152/pc/uxdeployar-pc.tar.gz'
+$ShaPaquete = '270b39b2b9bf9b18c89d5a2d72be0b7c05abda6fa128a548d58736dfd6bd4652'
 
 function Salir([string]$Texto) {
   Write-Host "X  $Texto" -ForegroundColor Red
