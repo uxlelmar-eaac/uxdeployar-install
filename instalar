@@ -7,8 +7,8 @@
 # release/scripts-pc.sh rellena la URL y el hash del paquete de cada versión.
 set -euo pipefail
 
-URL_PAQUETE='https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.154/pc/uxdeployar-pc.tar.gz'
-SHA_PAQUETE='173342dffee8089417d6c36bef31471ba17266bb0d239490ceb8c78b040f36dc'
+URL_PAQUETE='https://raw.githubusercontent.com/uxlelmar-eaac/uxdeployar-install/v1.0.155/pc/uxdeployar-pc.tar.gz'
+SHA_PAQUETE='0a500cd2a753ad8421daacaf2764a3f6ae97d74858c052b19686e31894dc1d9d'
 
 error() { printf '✖  %s\n' "$*" >&2; exit 1; }
 info() { printf '   %s\n' "$*"; }
